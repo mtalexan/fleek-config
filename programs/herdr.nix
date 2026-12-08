@@ -11,13 +11,28 @@ let
     runtimeInputs = [ herdrBridge.tool ];
     meta.description = "Open a herdr pane's workspace in an editor on the viewing machine";
   };
-  # The herdr-annotate-full/lite plugin requires one of a few different clipboard tools to be available. But the
-  # nix packaging of it doesn't include any of those tools with it. So create a wrapper for it that injects those tools as part
-  # of the PATH of the plugin tool so it has them.
-  # It defaults to using the wl-clipboard tools, but if they fail it falls back to the xclip tools automatically.
-  herdrAnnotate = herdrPlugins.herdr-annotate-full.overrideAttrs (old: {
+  upstreamAnnotate = herdrPlugins.herdr-annotate-full;
+  upstreamAnnotateTui = upstreamAnnotate.passthru.plannotator-tui;
+  # The TUI links against system SQLite, which its upstream package does not provide.
+  annotateTui = upstreamAnnotateTui.overrideAttrs (old: {
+    nativeBuildInputs = (old.nativeBuildInputs or []) ++ [ pkgs.pkg-config ];
+    buildInputs = (old.buildInputs or []) ++ [ pkgs.sqlite ];
+  });
+  # The plugin needs clipboard tools on PATH and falls back from wl-clipboard to xclip.
+  herdrAnnotate = upstreamAnnotate.overrideAttrs (old: {
     nativeBuildInputs = (old.nativeBuildInputs or []) ++ [ pkgs.makeWrapper ];
-    postInstall = (old.postInstall or "") + ''
+    passthru = (old.passthru or {}) // { plannotator-tui = annotateTui; };
+    # Drop only the original TUI dependency while retaining the other script dependencies.
+    postInstall = assert lib.assertMsg
+      (lib.hasInfix (builtins.unsafeDiscardStringContext (lib.getExe upstreamAnnotateTui))
+        (builtins.unsafeDiscardStringContext old.postInstall))
+      "herdr-annotate no longer installs the expected plannotator-tui executable";
+      lib.replaceStrings
+      [ (builtins.unsafeDiscardStringContext (lib.getExe upstreamAnnotateTui)) ]
+      [ (lib.getExe annotateTui) ]
+      (builtins.appendContext
+        (builtins.unsafeDiscardStringContext old.postInstall)
+        (builtins.removeAttrs (builtins.getContext old.postInstall) [ (builtins.unsafeDiscardStringContext upstreamAnnotateTui.drvPath) ])) + ''
       # The Linux manifest also uses the .exe filename for this native helper.
       wrapProgram $out/bin/herdr-annotate.exe \
         --prefix PATH : ${lib.makeBinPath [ pkgs.wl-clipboard pkgs.xclip ]}

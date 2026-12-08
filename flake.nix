@@ -148,6 +148,14 @@
       myOverlaysSet = [
         emacs-overlay.overlay
         git-agecrypt.overlay
+        (final: prev: {
+          git-agecrypt = prev.git-agecrypt.overrideAttrs (old: {
+            # The pinned git2 crate requires libgit2 1.7, which nixpkgs no longer provides.
+            preBuild = (old.preBuild or "") + ''
+              unset LIBGIT2_NO_VENDOR
+            '';
+          });
+        })
         language-servers-overlay
         bun2nix.overlays.default
 
