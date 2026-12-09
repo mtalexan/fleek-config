@@ -1,4 +1,5 @@
 {
+  "markdownExtensions": [".markdown"],
   "inboxSound": {
     "dialogShownFor": "0.28.32",
     "volume": 100

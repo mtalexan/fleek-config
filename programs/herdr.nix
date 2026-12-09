@@ -11,6 +11,13 @@ let
     runtimeInputs = [ herdrBridge.tool ];
     meta.description = "Open a herdr pane's workspace in an editor on the viewing machine";
   };
+  plannotatorLinksPlugin = herdrPlugins.mkHerdrPlugin {
+    pname = "herdr-plannotator-links";
+    version = "0.1.0";
+    src = ./herdr-plannotator-links;
+    wrapCommands = [ "python3" ];
+    runtimeInputs = [ pkgs.python3 config.custom.plannotator.package config.programs.herdr.package ];
+  };
   upstreamAnnotate = herdrPlugins.herdr-annotate-full;
   upstreamAnnotateTui = upstreamAnnotate.passthru.plannotator-tui;
   # The TUI links against system SQLite, which its upstream package does not provide.
@@ -180,6 +187,12 @@ let
         ];
 
         # all config for this is part of the plannotator-tui, under the [herdr] key.
+        settings = null;
+      }
+      {
+        plugin = plannotatorLinksPlugin;
+        id = "plannotator-links";
+        bindings = [ ];
         settings = null;
       }
     ]

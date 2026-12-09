@@ -2,6 +2,7 @@
 let
   # This is the socket pattern we use for the listen_on in the kitty.conf, but also need to set as part of the kitty-save-session.
   kittyListenSocketPattern = "@kitty-{kitty_pid}.sock";
+  kittyEditor = config.custom.kitty.editor;
 in {
   # A terminal multiplexer with lots of features, but also high speed.
 
@@ -79,12 +80,25 @@ in {
       "kitty.gui".cmd = "kitten diff $LOCAL $REMOTE";
     };
   };
+
+  # Kitty now supports this special open-actions.conf to configure how it opens things, including when clicking things with a mouse.
+  # We currently only have certain things we want to open in the configured default editor when they're clicked with a mouse, so
+  # only generate the file if a default editor is configured.
+  xdg.configFile."kitty/open-actions.conf" = lib.mkIf (kittyEditor != null) {
+    text = ''
+      protocol file
+      # We have to filter out remote file URIs from local file URIs, so we had to use a wrapper script to do that.
+      # Remote file URIs fall back to the standard xdg-open instead.
+      action launch --type=background -- ${pkgs.python3}/bin/python3 ${./kitty-open-file.py} ${kittyEditor} ''${URL}
+    '';
+  };
   
   programs.kitty = {
     # we can't use the nix installation, but we also can't use our config without installing it.
     # Luckily the default installation location of ~/.local/bin has higher priority than .nix-profile or the home-manager
     # installation location, so manual installation will work.
     enable = true;
+    settings.editor = lib.mkIf (kittyEditor != null) kittyEditor;
 
     shellIntegration = {
       # don't set mode=, none of the kitty built-in integration works with subshells and the like, so we have to disable the automatically

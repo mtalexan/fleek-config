@@ -56,6 +56,7 @@
     # Custom defined config settings
     #####################################
     custom = {
+      kitty.editor = "zeditor";
       # the location of this cloned repo. Also set in env var FLEEK_CONFIG_DIR
       configdir = "${config.home.homeDirectory}/.local/share/fleek";
 

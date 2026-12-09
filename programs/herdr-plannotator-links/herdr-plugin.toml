@@ -1,0 +1,19 @@
+id = "plannotator-links"
+name = "Plannotator Links"
+version = "0.1.0"
+min_herdr_version = "0.8.0"
+description = "Open linked Markdown files in Plannotator"
+platforms = ["linux"]
+
+[[actions]]
+id = "open-link"
+title = "Annotate this file"
+description = "Open a Ctrl-clicked Markdown file in Plannotator."
+contexts = ["pane"]
+command = ["python3", "open-link.py"]
+
+[[link_handlers]]
+id = "markdown-file"
+title = "Annotate this file"
+pattern = "^file://.*\\.(md|markdown|mdx)$"
+action = "open-link"
