@@ -189,6 +189,8 @@ let
         # all config for this is part of the plannotator-tui, under the [herdr] key.
         settings = null;
       }
+    ]
+    ++ lib.optionals herdrPlannotator.links.enable [
       {
         plugin = plannotatorLinksPlugin;
         id = "plannotator-links";
@@ -285,12 +287,22 @@ in {
 
   assertions = [
     {
+      assertion = !herdrPlannotator.links.enable || herdrPlannotator.enable;
+      message = "custom.herdr.plannotator.links.enable requires custom.herdr.plannotator.enable";
+    }
+    {
       assertion = !herdrPlannotator.terminalBrowser.enable || herdrPlannotator.enable;
       message = "custom.herdr.plannotator.terminalBrowser.enable requires custom.herdr.plannotator.enable";
     }
   ];
   programs.herdr = {
     enable = true;
+    package = pkgs.herdr.overrideAttrs (old: {
+      # Preserve OSC 8 links and route unclaimed Ctrl+clicks through Kitty.
+      patches = (old.patches or []) ++ [ ./herdr-native-links.patch ];
+      doCheck = true;
+      cargoTestFlags = (old.cargoTestFlags or []) ++ [ "--bin" "herdr" "client::shell" ];
+    });
     # Settings aren't read-only, only the settings specified below will be overwritten,
     # and only on activation.
     mutableSettings = true;

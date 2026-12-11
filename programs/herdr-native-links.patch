@@ -1,0 +1,211 @@
+--- a/src/client/state.rs
++++ b/src/client/state.rs
+@@ -562,14 +562,9 @@
+             return false;
+         }
+         let frame_output::ComposedFrame {
+-            frame: mut frame_data,
++            frame: frame_data,
+             graphics,
+         } = frame_data.into();
+-        // With capture enabled, host OSC 8 can intercept Ctrl-click before plugins.
+-        // Keep semantic links internally and restore native links when capture is off.
+-        if self.shell_mouse_capture_preference {
+-            frame_data.hyperlinks.clear();
+-        }
+         let frame_data = if self.draw_host_cursor {
+             render_ansi::frame_with_drawn_cursor(frame_data)
+         } else {
+--- a/src/client/shell/state.rs
++++ b/src/client/shell/state.rs
+@@ -247,7 +247,10 @@
+         request: Box<crate::api::schema::Request>,
+     },
+     ClipboardWrite(Vec<u8>),
+-    OpenSafeWebUrl(String),
++    OpenUrl {
++        url: String,
++        fallback_events: Vec<crossterm::event::MouseEvent>,
++    },
+     ActivateEndpoint {
+         endpoint_id: ClientEndpointId,
+         target: Option<ClientEndpointFocusTarget>,
+--- a/src/client/shell/actions.rs
++++ b/src/client/shell/actions.rs
+@@ -699,9 +699,15 @@
+                     Ok(crate::api::schema::ResponseResult::PaneLinkActivated {
+                         url: Some(url),
+                         handled: false,
+-                    }) if crate::app::actions::safe_web_url(&url).is_some() && replay.is_some() => {
++                    }) if replay.is_some() => {
+                         self.url_click_consumes_until_up = completed_before_release;
+-                        (false, vec![ClientShellAction::OpenSafeWebUrl(url)])
++                        (
++                            false,
++                            vec![ClientShellAction::OpenUrl {
++                                url,
++                                fallback_events: replay.unwrap(),
++                            }],
++                        )
+                     }
+                     Ok(crate::api::schema::ResponseResult::PaneLinkActivated { .. }) => {
+                         (false, replay_action(replay))
+--- a/src/client/shell_runtime.rs
++++ b/src/client/shell_runtime.rs
+@@ -1,5 +1,26 @@
+ use super::*;
+
++fn kitty_url_command(
++    url: &str,
++    address: &std::ffi::OsStr,
++    window_id: Option<&std::ffi::OsStr>,
++) -> std::process::Command {
++    let mut command = std::process::Command::new("kitten");
++    command.args(["@", "--to"]).arg(address).arg("action");
++    if let Some(window_id) = window_id {
++        command
++            .arg("--match")
++            .arg(format!("id:{}", window_id.to_string_lossy()));
++    }
++    command
++        .arg("open_url")
++        .arg(url.replace('\\', "\\\\"))
++        .stdin(std::process::Stdio::null())
++        .stdout(std::process::Stdio::null())
++        .stderr(std::process::Stdio::null());
++    command
++}
++
+ pub(super) fn dispatch_client_shell_actions(
+     actions: Vec<shell::ClientShellAction>,
+     endpoint_commands: &mut endpoint_commands::EndpointCommands,
+@@ -46,13 +67,30 @@
+                     force: false,
+                 });
+             }
+-            shell::ClientShellAction::OpenSafeWebUrl(url) => {
+-                if crate::app::actions::safe_web_url(&url).is_some() {
+-                    match crate::platform::open_url(&url) {
+-                        Ok(Some(child)) => detached_process_children.push(child),
+-                        Ok(None) => {}
+-                        Err(err) => warn!(err = %err, url = %url, "failed to open pane URL"),
+-                    }
++            shell::ClientShellAction::OpenUrl {
++                url,
++                fallback_events,
++            } => {
++                let result = if let Some(address) =
++                    std::env::var_os("KITTY_LISTEN_ON").filter(|address| !address.is_empty())
++                {
++                    kitty_url_command(
++                        &url,
++                        &address,
++                        std::env::var_os("KITTY_WINDOW_ID").as_deref(),
++                    )
++                    .spawn()
++                    .map(Some)
++                } else if crate::app::actions::safe_web_url(&url).is_some() {
++                    crate::platform::open_url(&url)
++                } else {
++                    replay_mouse.extend(fallback_events);
++                    continue;
++                };
++                match result {
++                    Ok(Some(child)) => detached_process_children.push(child),
++                    Ok(None) => {}
++                    Err(err) => warn!(err = %err, url = %url, "failed to open pane URL"),
+                 }
+             }
+             shell::ClientShellAction::ReplayMouse(events) => replay_mouse.extend(events),
+@@ -824,6 +862,35 @@
+     use super::*;
+
+     #[test]
++    fn kitty_url_command_preserves_link_arguments() {
++        use std::ffi::OsStr;
++
++        let url = "file:///tmp/a%20b.md?quote='&literal=\\n";
++        let command = kitty_url_command(
++            url,
++            OsStr::new("unix:@viewing-kitty.sock"),
++            Some(OsStr::new("7")),
++        );
++        let args: Vec<_> = command.get_args().collect();
++        assert_eq!(
++            args,
++            [
++                "@",
++                "--to",
++                "unix:@viewing-kitty.sock",
++                "action",
++                "--match",
++                "id:7",
++                "open_url",
++                "file:///tmp/a%20b.md?quote='&literal=\\\\n",
++            ]
++            .map(OsStr::new)
++        );
++        let untargeted = kitty_url_command(url, OsStr::new("unix:@viewing-kitty.sock"), None);
++        assert!(!untargeted.get_args().any(|arg| arg == "--match"));
++    }
++
++    #[test]
+     fn host_color_reaches_server_before_first_snapshot() {
+         #[derive(Clone)]
+         struct Capture(std::sync::Arc<std::sync::Mutex<Vec<ClientMessage>>>);
+--- a/src/client/shell/tests/mouse_selection.rs
++++ b/src/client/shell/tests/mouse_selection.rs
+@@ -109,7 +109,7 @@
+     );
+     assert!(matches!(
+         &actions[..],
+-        [ClientShellAction::OpenSafeWebUrl(url)] if url == "https://example.test"
++        [ClientShellAction::OpenUrl { url, .. }] if url == "https://example.test"
+     ));
+     assert!(!state.url_click_consumes_until_up);
+
+@@ -139,15 +139,14 @@
+             activate(&mut state, url, true).is_empty(),
+             "claimed links belong to plugins"
+         );
+-        if !url.starts_with("https:") {
+-            assert!(
+-                matches!(
+-                    &activate(&mut state, url, false)[..],
+-                    [ClientShellAction::ReplayMouse(_)]
+-                ),
+-                "unclaimed non-web links must not open externally"
+-            );
+-        }
++        assert!(
++            matches!(
++                &activate(&mut state, url, false)[..],
++                [ClientShellAction::OpenUrl { url: target, fallback_events }]
++                    if target == url && fallback_events == &[down, up]
++            ),
++            "unclaimed links must use the viewing terminal's opener"
++        );
+     }
+     let click = state.handle_raw_events(vec![RawInputEvent::Mouse(down)]);
+     let [ClientShellAction::Endpoint { request, .. }] = &click.actions[..] else {
+--- a/src/client/shell/tests/input.rs
++++ b/src/client/shell/tests/input.rs
+@@ -862,6 +862,7 @@
+     for uri in [
+         "https://example.test",
+         "obsidian://open?vault=meta&file=note.md",
++        "file:///tmp/kitty%20native%20link.md",
+     ] {
+         for draw_host_cursor in [false, true] {
+             let mut state =
+@@ -924,8 +925,8 @@
+                 terminal.write(&output);
+                 assert_eq!(
+                     terminal.viewport_hyperlink_uri(x, u32::from(y)).unwrap(),
+-                    (!capture).then_some(uri.to_owned()),
+-                    "host link ownership must follow configured capture for {uri}"
++                    Some(uri.to_owned()),
++                    "native hyperlinks must survive mouse capture for {uri}"
+                 );
+                 let (_, label) = terminal.screen_cell(x, u32::from(y)).unwrap();
+                 assert_eq!(label, expected.chars().map(u32::from).collect::<Vec<_>>());

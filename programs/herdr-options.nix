@@ -10,6 +10,15 @@
       '';
     };
 
+    links.enable = mkOption {
+      type = types.bool;
+      default = false;
+      description = ''
+        Open Ctrl-clicked Markdown file URIs in Plannotator through herdr.
+        Requires custom.herdr.plannotator.enable.
+      '';
+    };
+
     # WARNING: Currently broken! The plugin tries to use a pre-built versisn of Electron,
     #          but a patched version of it thru Nix (e.g. patched Chromium) is required.
     #          It hasn't been setup yet.

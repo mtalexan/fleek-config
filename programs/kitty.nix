@@ -1053,8 +1053,10 @@ in {
         #: Click the link under the mouse cursor
 
         # mouse_map ctrl+shift+left release grabbed,ungrabbed mouse_handle_click link
-        # Also configure the same for ctrl+left-click
-        mouse_map ctrl+left release grabbed,ungrabbed mouse_handle_click link
+        
+        # Let mouse-grabbing applications route Ctrl+click through their link handlers.
+        #mouse_map ctrl+left release grabbed,ungrabbed mouse_handle_click link
+        mouse_map ctrl+left release ungrabbed mouse_handle_click link
 
         #::  Variant with Ctrl+Shift is present because the simple click based
         #::  version has an unavoidable delay of click_interval, to
