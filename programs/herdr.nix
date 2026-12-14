@@ -3,6 +3,27 @@ let
   herdrPlannotator = config.custom.herdr.plannotator;
   bridgeCfg = config.custom.herdr.bridge;
   herdrBridge = import ./herdr-bridge.nix { inherit pkgs lib config; };
+  # Preserve OSC 8 links. Unclaimed Ctrl+clicks go to HERDR_FILE_LINK_OPENER for file: links, then Kitty.
+  herdrPatched = pkgs.herdr.overrideAttrs (old: {
+    patches = (old.patches or []) ++ [ ./herdr-native-links.patch ];
+    doCheck = true;
+    cargoTestFlags = (old.cargoTestFlags or []) ++ [ "--bin" "herdr" "client::shell" ];
+  });
+  fileLinksEnabled = bridgeCfg.enable && bridgeCfg.fileLinks.enable;
+  # herdr-bridge runs the unwrapped binary (see herdr-bridge.nix), which keeps the store graph acyclic.
+  herdrWithFileLinks = pkgs.symlinkJoin {
+    name = "herdr-${herdrPatched.version}";
+    paths = [ herdrPatched ];
+    nativeBuildInputs = [ pkgs.makeWrapper ];
+    postBuild = ''
+      wrapProgram $out/bin/herdr --set-default HERDR_FILE_LINK_OPENER ${lib.getExe herdrBridge.tool}
+    '';
+    passthru = {
+      inherit (herdrPatched) version src;
+      unwrapped = herdrPatched;
+    };
+    meta = herdrPatched.meta // { mainProgram = "herdr"; };
+  };
   # The actions run `herdr-bridge` by name, so the tool must be on the plugin's PATH.
   herdrBridgePlugin = herdrPlugins.mkHerdrPlugin {
     pname = "herdr-bridge";
@@ -297,12 +318,7 @@ in {
   ];
   programs.herdr = {
     enable = true;
-    package = pkgs.herdr.overrideAttrs (old: {
-      # Preserve OSC 8 links and route unclaimed Ctrl+clicks through Kitty.
-      patches = (old.patches or []) ++ [ ./herdr-native-links.patch ];
-      doCheck = true;
-      cargoTestFlags = (old.cargoTestFlags or []) ++ [ "--bin" "herdr" "client::shell" ];
-    });
+    package = if fileLinksEnabled then herdrWithFileLinks else herdrPatched;
     # Settings aren't read-only, only the settings specified below will be overwritten,
     # and only on activation.
     mutableSettings = true;

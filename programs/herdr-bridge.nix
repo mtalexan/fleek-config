@@ -4,7 +4,8 @@
 # (aliased as herdr) on the viewing machine.
 let
   cfg = config.custom.herdr.bridge;
-  herdrBin = lib.getExe config.programs.herdr.package;
+  # The wrapped herdr package refers to this tool, so the tool must use the unwrapped binary.
+  herdrBin = lib.getExe (config.programs.herdr.package.unwrapped or config.programs.herdr.package);
 
   substitutions = {
     "@herdr@" = herdrBin;
@@ -15,6 +16,7 @@ let
     "@claimStaleAfter@" = toString cfg.janitor.claimStaleAfter;
     "@defaultEditor@" = cfg.editor.default;
     "@altEditor@" = cfg.editor.alt;
+    "@fileLinks@" = if cfg.fileLinks.enable then "True" else "False";
   };
 
   substitute = file: subs: builtins.replaceStrings (builtins.attrNames subs) (builtins.attrValues subs) (builtins.readFile file);

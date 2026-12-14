@@ -4,6 +4,9 @@ A request is one JSON file that moves between state directories with rename(2). 
 party to rename it out of pending/ owns it. The herdr server asks the foreground client to
 claim a request by setting the window title to hbridge:<id>. The client wrapper (wrap) strips
 that title from the output stream and claims the request, over ssh for remote clients.
+
+open-link opens a Ctrl+clicked file: link from a herdr pane in the editor on the viewing machine,
+over ssh when the pane runs on a remote host. herdr falls back to Kitty when it exits non-zero.
 """
 import argparse
 import contextlib
@@ -35,6 +38,8 @@ PENDING_MAX_AGE = @pendingMaxAge@
 CLAIM_STALE_AFTER = @claimStaleAfter@
 EDITOR_DEFAULT = "@defaultEditor@"
 EDITOR_ALT = "@altEditor@"
+# herdr runs HERDR_FILE_LINK_OPENER (this tool's open-link) for unclaimed Ctrl+clicked file: links.
+FILE_LINKS = @fileLinks@
 
 STATE_BASE = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.expanduser("~/.local/state"), "herdr-bridge")
 # Store directory for the herdr session in use. Set by main() before any store access.
@@ -127,13 +132,102 @@ def editor_for(variant, explicit):
     return EDITOR_ALT if variant == "alt" else EDITOR_DEFAULT
 
 
-def editor_command(editor, path, dest):
-    """dest is the ssh destination of the remote host, or None for a local open."""
-    if dest is None:
-        return ["zeditor", path] if editor == "zed" else ["code", path]
+def editor_command(editor, path, dest, position=None):
+    """dest is the ssh destination of the remote host, or None for a local open.
+    position is (line, column or None) to jump to, or None."""
+    suffix = ""
+    if position is not None:
+        line, column = position
+        suffix = f":{line}" + (f":{column}" if column is not None else "")
     if editor == "zed":
-        return ["zeditor", f"ssh://{dest}{path}"]
-    return ["code", "--remote", f"ssh-remote+{dest}", path]
+        # Zed percent-decodes ssh:// paths, then parses a trailing :line:col.
+        target = path if dest is None else f"ssh://{dest}{urllib.parse.quote(path)}"
+        return ["zeditor", target + suffix]
+    cmd = ["code"] if dest is None else ["code", "--remote", f"ssh-remote+{dest}"]
+    return cmd + (["--goto", path + suffix] if suffix else [path])
+
+
+# Line fragments emitted by common tools: #12, #L12, #12:3, #L12C3, and ranges such as #L12-L20.
+FRAGMENT_POSITION_RE = re.compile(r"L?(\d+)(?:[:C](\d+))?(?:-.*)?", re.IGNORECASE)
+
+
+def fragment_position(fragment):
+    match = FRAGMENT_POSITION_RE.fullmatch(urllib.parse.unquote(fragment))
+    if match is None or int(match.group(1)) == 0:
+        return None
+    column = match.group(2)
+    return int(match.group(1)), int(column) if column and int(column) > 0 else None
+
+
+def remote_hostname(dest):
+    """Hostname reported by dest, cached per destination. None when ssh fails."""
+    cache_path = os.path.join(STATE_BASE, "hostnames.json")
+    try:
+        with open(cache_path) as f:
+            cache = json.load(f)
+    except (OSError, ValueError):
+        cache = {}
+    if isinstance(cache.get(dest), str):
+        return cache[dest]
+    try:
+        out = subprocess.run([SSH, "-o", "BatchMode=yes", "-o", "ConnectTimeout=5", dest, "hostname"],
+                             stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    name = out.stdout.strip()
+    if out.returncode != 0 or not name:
+        return None
+    cache[dest] = name
+    with contextlib.suppress(OSError):
+        os.makedirs(STATE_BASE, exist_ok=True)
+        tmp = f"{cache_path}.{os.getpid()}"
+        with open(tmp, "w") as f:
+            json.dump(cache, f)
+        os.replace(tmp, cache_path)
+    return name
+
+
+def host_aliases(name):
+    """name plus its short form, lowercased."""
+    name = name.lower()
+    return {name, name.split(".", 1)[0]}
+
+
+def link_matches_host(authority, dest):
+    """True when a file URI authority names the session host (local, or the ssh destination dest)."""
+    if authority.lower() in ("", "localhost"):
+        return True
+    names = host_aliases(authority)
+    if dest is None:
+        return bool(names & (host_aliases(socket.gethostname()) | host_aliases(socket.getfqdn())))
+    if names & host_aliases(dest.rsplit("@", 1)[-1]):
+        return True
+    remote = remote_hostname(dest)
+    return remote is not None and bool(names & host_aliases(remote))
+
+
+def cmd_open_link(args):
+    """Exit non-zero when the link is not a file on the session host, so the caller can fall back."""
+    parsed = urllib.parse.urlsplit(args.url)
+    if parsed.scheme.lower() != "file":
+        return 2
+    path = urllib.parse.unquote(parsed.path)
+    if not path.startswith("/"):
+        return 2
+    try:
+        authority = parsed.hostname or ""
+    except ValueError:
+        return 2
+    if not link_matches_host(authority, args.target):
+        return 3
+    cmd = editor_command(editor_for(args.variant, args.editor), path, args.target,
+                         fragment_position(parsed.fragment))
+    try:
+        spawn_detached(cmd)
+    except OSError as e:
+        log(f"open-link {args.url}: {e}")
+        return 1
+    return 0
 
 
 def probe(url, timeout=3):
@@ -697,6 +791,8 @@ def run_proxy(argv, client):
 def cmd_wrap(args):
     global SESSION
     dest, session, herdr_args = parse_remote(args)
+    if FILE_LINKS:
+        os.environ.setdefault("HERDR_FILE_LINK_OPENER", os.path.abspath(sys.argv[0]))
     if dest is None or os.environ.get("HERDR_ENV") == "1" or not sys.stdin.isatty():
         os.execv(HERDR, [HERDR, *herdr_args])
     SESSION = session
@@ -723,6 +819,13 @@ def build_parser():
     p.add_argument("--variant", choices=["default", "alt"], default="default")
     p.add_argument("--editor", choices=["zed", "code"], default=None)
     p.set_defaults(func=cmd_request_edit)
+
+    p = sub_parsers.add_parser("open-link", help="open a file URI on the session host in an editor on this machine")
+    p.add_argument("url")
+    p.add_argument("--target", default=None, help="ssh destination of the remote session, omitted for local")
+    p.add_argument("--variant", choices=["default", "alt"], default="default")
+    p.add_argument("--editor", choices=["zed", "code"], default=None)
+    p.set_defaults(func=cmd_open_link)
 
     p = sub_parsers.add_parser("release", help="remove a claim after a locally handled request")
     p.add_argument("claimed")

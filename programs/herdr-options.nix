@@ -78,6 +78,17 @@
       };
     };
 
+    fileLinks.enable = mkOption {
+      type = types.bool;
+      default = true;
+      description = ''
+        Open Ctrl+clicked file: links from herdr panes in the default editor on the viewing machine.
+        Links from remote panes (--remote, --ssh, or a saved SSH machine) open over ssh. Links that name
+        a different host, or fail to open, fall back to Kitty. Line fragments such as #L12, #12:3, or
+        #L12C3 open at that line and column.
+      '';
+    };
+
     aliasHerdr = mkOption {
       type = types.bool;
       default = true;

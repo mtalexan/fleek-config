@@ -88,7 +88,7 @@ in {
     text = ''
       protocol file
       # We have to filter out remote file URIs from local file URIs, so we had to use a wrapper script to do that.
-      # Remote file URIs fall back to the standard xdg-open instead.
+      # Remote file URIs fall back to the standard xdg-open instead. Line fragments such as #L12 jump to that line.
       action launch --type=background -- ${pkgs.python3}/bin/python3 ${./kitty-open-file.py} ${kittyEditor} ''${URL}
     '';
   };
