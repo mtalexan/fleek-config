@@ -176,7 +176,7 @@
      let [ClientShellAction::Endpoint { request, .. }] = &click.actions[..] else {
 --- a/src/client/shell_runtime.rs
 +++ b/src/client/shell_runtime.rs
-@@ -1,5 +1,74 @@
+@@ -1,5 +1,78 @@
  use super::*;
 
 +fn kitty_url_command(
@@ -202,16 +202,20 @@
 +
 +const FILE_LINK_OPENER_ENV_VAR: &str = "HERDR_FILE_LINK_OPENER";
 +
-+/// Command that opens a `file:` link on the pane's host. The opener exits non-zero for links it
-+/// does not own, which then fall back to the viewing terminal.
++/// Command that opens a `file:` link or bare absolute path on the pane's host. The opener exits
++/// non-zero for links it does not own, which then fall back to the viewing terminal.
 +fn file_link_opener_command(
 +    url: &str,
 +    ssh_target: Option<&str>,
 +    opener: Option<&std::ffi::OsStr>,
 +) -> Option<std::process::Command> {
 +    let opener = opener.filter(|opener| !opener.is_empty())?;
-+    let scheme = url.split_once(':')?.0;
-+    if !scheme.eq_ignore_ascii_case("file") {
++    // Some programs, such as Copilot CLI, emit a bare absolute path as the link target.
++    let is_file = url.starts_with('/')
++        || url
++            .split_once(':')
++            .is_some_and(|(scheme, _)| scheme.eq_ignore_ascii_case("file"));
++    if !is_file {
 +        return None;
 +    }
 +    let mut command = std::process::Command::new(opener);
@@ -251,7 +255,7 @@
  pub(super) fn dispatch_client_shell_actions(
      actions: Vec<shell::ClientShellAction>,
      endpoint_commands: &mut endpoint_commands::EndpointCommands,
-@@ -46,13 +115,40 @@
+@@ -46,13 +119,40 @@
                      force: false,
                  });
              }
@@ -299,7 +303,7 @@
                  }
              }
              shell::ClientShellAction::ReplayMouse(events) => replay_mouse.extend(events),
-@@ -824,6 +920,57 @@
+@@ -824,6 +924,63 @@
      use super::*;
 
      #[test]
@@ -348,7 +352,13 @@
 +            local.get_args().collect::<Vec<_>>(),
 +            ["open-link", "--", "FILE:///tmp/x"].map(OsStr::new)
 +        );
++        let bare = file_link_opener_command("/tmp/x.md", None, opener).unwrap();
++        assert_eq!(
++            bare.get_args().collect::<Vec<_>>(),
++            ["open-link", "--", "/tmp/x.md"].map(OsStr::new)
++        );
 +        assert!(file_link_opener_command("https://example.test", None, opener).is_none());
++        assert!(file_link_opener_command("tmp/x.md", None, opener).is_none());
 +        assert!(file_link_opener_command(url, None, None).is_none());
 +        assert!(file_link_opener_command(url, None, Some(OsStr::new(""))).is_none());
 +    }

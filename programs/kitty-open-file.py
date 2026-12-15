@@ -41,8 +41,9 @@ def main(args):
     try:
         uri = urlsplit(url)
         host = uri.netloc.casefold()
+        # Some programs, such as Copilot CLI, emit a bare absolute path as the link target.
         local = (
-            uri.scheme.lower() == "file"
+            (uri.scheme.lower() == "file" or (uri.scheme == "" and url.startswith("/")))
             and uri.path.startswith("/")
             and (host in ("", "localhost") or host == socket.gethostname().casefold())
         )

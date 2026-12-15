@@ -209,7 +209,8 @@ def link_matches_host(authority, dest):
 def cmd_open_link(args):
     """Exit non-zero when the link is not a file on the session host, so the caller can fall back."""
     parsed = urllib.parse.urlsplit(args.url)
-    if parsed.scheme.lower() != "file":
+    # Some programs, such as Copilot CLI, emit a bare absolute path as the link target.
+    if parsed.scheme.lower() != "file" and not (parsed.scheme == "" and args.url.startswith("/")):
         return 2
     path = urllib.parse.unquote(parsed.path)
     if not path.startswith("/"):
